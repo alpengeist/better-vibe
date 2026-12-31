@@ -11,6 +11,9 @@
 #                          "text:<String>" (e.g. "text:/compact\n")
 #                          "scroll:<Delta>" (negative = down, positive = up)
 #                          "delay:<ms>"    (e.g. "delay:50ms" inside sequences)
+#                          "focus:<proc>"        (e.g. "focus:antigravity.exe" or "focus:proc|title")
+#                          "toggle_focus:<proc>" (toggle between target app and previous app)
+#                          "clutch:<Hold>|<Tap>" (hold modifier across knob turns, release on key up)
 #                          "none"
 #      Legacy structured tables ({ type = "tap", keys = "..." }, etc.) still work.
 #
@@ -38,8 +41,8 @@ control_port = 17420
 
 # --- Shared / Global Functions ---
 [functions]
-scroll_down = "scroll:-2"
-scroll_up = "scroll:2"
+scroll_down = "scroll:-3"
+scroll_up = "scroll:3"
 dictation_hold = "hold:Win+H"
 enter = "key:Enter"
 escape = "key:Esc"
@@ -48,6 +51,11 @@ paste = "key:Ctrl+V"
 undo = "key:Ctrl+Z"
 tab_next = "key:Ctrl+Tab"
 tab_prev = "key:Ctrl+Shift+Tab"
+focus_antigravity = "focus:antigravity.exe"
+toggle_antigravity = "toggle_focus:antigravity.exe"
+# Live Windows Alt+Tab app switcher (hold a key like K3, turn knob to step, release key to switch)
+app_switch_next = "clutch:Alt|Tab"
+app_switch_prev = "clutch:Alt|Shift+Tab"
 
 # --- Antigravity Desktop Harness Function-to-Hotkey Registry ---
 # Official Windows defaults from https://antigravity.google/docs/cheatsheet.md
@@ -143,16 +151,20 @@ k1 = "fn:voice_focus_toggle"
 k2 = "fn:agent_send"
 # Explicit key name (safe Esc without risking Ctrl+D split when idle)
 k3 = "key:Esc"
-knob_press = "fn:agent_accept"
+# Press the knob to toggle between Antigravity Desktop and the previous app.
+knob_press = "fn:toggle_antigravity"
 knob_cw = "fn:scroll_down"
 knob_ccw = "fn:scroll_up"
 
+# Hold K3 + turn knob for live Windows Alt+Tab app switcher (releasing K3 switches apps).
+k3_knob_cw = "fn:app_switch_next"
+k3_knob_ccw = "fn:app_switch_prev"
+
 # Hold KnobPress + control for Shift layer:
 shift_k1 = "fn:agent_focus_input"
-shift_k2 = "fn:agent_cancel"
-shift_k3 = "fn:agent_reject"
-shift_knob_cw = "fn:chat_next"
-shift_knob_ccw = "fn:chat_prev"
+shift_k2 = "fn:agent_accept"
+# Alternative for shift_k3: "fn:agent_reject"
+shift_k3 = "fn:agent_cancel"
 
 # --- Global Fallback Profile ---
 [[profiles]]
@@ -163,11 +175,14 @@ default = true
 k1 = "fn:dictation_hold"
 k2 = "key:Enter"
 k3 = "key:Esc"
-knob_press = "fn:tab_next"
+# Press the knob from any other app to jump to Antigravity Desktop; press again to jump back.
+knob_press = "fn:toggle_antigravity"
 knob_cw = "fn:scroll_down"
 knob_ccw = "fn:scroll_up"
 
+# Hold K3 + turn knob for live Windows Alt+Tab app switcher (releasing K3 switches apps).
+k3_knob_cw = "fn:app_switch_next"
+k3_knob_ccw = "fn:app_switch_prev"
+
 shift_k1 = "fn:paste"
 shift_k3 = "fn:copy"
-shift_knob_cw = "fn:tab_next"
-shift_knob_ccw = "fn:tab_prev"

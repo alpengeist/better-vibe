@@ -526,7 +526,8 @@ fn run_session(
                     "key event"
                 );
 
-                for out in gesture.handle_event(control, pressed) {
+                for out in gesture.handle_event_with_chords(control, pressed, profile.chord_flags())
+                {
                     match out {
                         GestureOutput::Press(slot) => {
                             let binding = profile.binding_for(slot);
@@ -561,6 +562,16 @@ fn run_session(
                                 sent_inputs,
                                 "action tap"
                             );
+                        }
+                        GestureOutput::ReleaseClutch(owner) => {
+                            if let Some((keys, sent_inputs)) = input.release_clutch(owner) {
+                                info!(
+                                    owner = owner.label(),
+                                    keys = %crate::input::format_vk_list(&keys),
+                                    sent_inputs,
+                                    "clutch release"
+                                );
+                            }
                         }
                         GestureOutput::ReleaseAll => {
                             input.release_all();
@@ -766,6 +777,9 @@ fn cmd_inspect(config_path: &PathBuf, harness_filter: Option<&str>) -> Result<()
         println!("  [[profiles]] {} ({})", profile.name, tags.join(", "));
         for slot in BindingSlot::ALL {
             let b = profile.binding_for(slot);
+            if slot.is_optional_knob_chord() && matches!(b.action, crate::input::Action::None) {
+                continue;
+            }
             let resolved = b.action.describe();
             if b.spec == resolved {
                 println!("    {:<15} {:<26} -> {resolved}", slot.config_name(), b.spec);

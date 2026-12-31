@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::mem::{size_of, zeroed};
 
 use anyhow::{bail, Result};
-use tracing::warn;
+use tracing::{info, warn};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MOUSEEVENTF_WHEEL,
@@ -21,6 +21,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 /// Standard Windows mouse wheel notch delta (`WHEEL_DELTA`).
 const WHEEL_DELTA: i32 = 120;
 
+use crate::protocol::Control;
 use crate::state_machine::BindingSlot;
 
 /// A keyboard chord: zero or more modifiers + a primary virtual key.
@@ -48,19 +49,8 @@ impl Chord {
 
         let mut modifiers = Vec::new();
         for &m in &parts[..parts.len() - 1] {
-            let vk = match m.to_ascii_lowercase().as_str() {
-                "ctrl" | "control" | "lctrl" => VK_CONTROL,
-                "rctrl" => VK_RCONTROL,
-                "shift" | "lshift" => VK_SHIFT,
-                "rshift" => VK_RSHIFT,
-                "alt" | "lalt" => VK_MENU,
-                "ralt" => VK_RMENU,
-                "altgr" => VK_RMENU,
-                "lmenu" => VK_LMENU,
-                "win" | "super" | "meta" | "lwin" => VK_LWIN,
-                "rwin" => VK_RWIN,
-                other => bail!("unknown modifier '{other}' in chord '{spec}'"),
-            };
+            let vk = parse_modifier(m)
+                .ok_or_else(|| anyhow::anyhow!("unknown modifier '{m}' in chord '{spec}'"))?;
             modifiers.push(vk);
         }
 
@@ -74,14 +64,60 @@ impl Chord {
     /// Formats the chord into canonical human-readable key syntax (e.g. `"Ctrl+/"`,
     /// `"Alt+Shift+Backspace"`, `"Enter"`).
     pub fn format(&self) -> String {
-        let mut parts: Vec<String> = self
-            .modifiers
-            .iter()
-            .map(|&vk| format_vk(vk))
-            .collect();
-        parts.push(format_vk(self.key));
-        parts.join("+")
+        format_vk_list_with_key(&self.modifiers, self.key)
     }
+}
+
+/// Parses one or more `+`-separated modifiers/keys to hold down (e.g. `"Alt"`, `"Ctrl+Shift"`).
+pub fn parse_vk_list(spec: &str) -> Result<Vec<u16>> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        bail!("empty hold key list");
+    }
+    let parts: Vec<&str> = trimmed.split('+').map(str::trim).collect();
+    if parts.iter().any(|p| p.is_empty()) {
+        bail!(
+            "invalid key list '{spec}': empty key segment around '+' (use 'Equal' or 'Plus' for the '='/'+'' key)"
+        );
+    }
+    let mut vks = Vec::with_capacity(parts.len());
+    for part in parts {
+        let vk = parse_modifier(part)
+            .or_else(|| parse_vk(part))
+            .ok_or_else(|| anyhow::anyhow!("unknown key '{part}' in hold list '{spec}'"))?;
+        vks.push(vk);
+    }
+    Ok(vks)
+}
+
+/// Formats a list of virtual keys joined by `+`.
+pub fn format_vk_list(vks: &[u16]) -> String {
+    vks.iter()
+        .map(|&vk| format_vk(vk))
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+fn format_vk_list_with_key(mods: &[u16], key: u16) -> String {
+    let mut parts: Vec<String> = mods.iter().map(|&vk| format_vk(vk)).collect();
+    parts.push(format_vk(key));
+    parts.join("+")
+}
+
+fn parse_modifier(name: &str) -> Option<u16> {
+    let vk = match name.to_ascii_lowercase().as_str() {
+        "ctrl" | "control" | "lctrl" => VK_CONTROL,
+        "rctrl" => VK_RCONTROL,
+        "shift" | "lshift" => VK_SHIFT,
+        "rshift" => VK_RSHIFT,
+        "alt" | "lalt" => VK_MENU,
+        "ralt" | "altgr" => VK_RMENU,
+        "lmenu" => VK_LMENU,
+        "win" | "super" | "meta" | "lwin" => VK_LWIN,
+        "rwin" => VK_RWIN,
+        _ => return None,
+    };
+    Some(vk)
 }
 
 fn format_vk(vk: u16) -> String {
@@ -253,6 +289,18 @@ pub enum Action {
     Text(String),
     Scroll(i32),
     Delay(u64),
+    Focus {
+        process: String,
+        title_contains: Option<String>,
+    },
+    ToggleFocus {
+        process: String,
+        title_contains: Option<String>,
+    },
+    Clutch {
+        hold: Vec<u16>,
+        tap: Chord,
+    },
     Sequence(Vec<Action>),
     None,
 }
@@ -266,6 +314,25 @@ impl Action {
             Self::Text(text) => format!("text:{}", escape_text(text)),
             Self::Scroll(delta) => format!("scroll:{delta}"),
             Self::Delay(ms) => format!("delay:{ms}ms"),
+            Self::Focus {
+                process,
+                title_contains: None,
+            } => format!("focus:{process}"),
+            Self::Focus {
+                process,
+                title_contains: Some(title),
+            } => format!("focus:{process}|{title}"),
+            Self::ToggleFocus {
+                process,
+                title_contains: None,
+            } => format!("toggle_focus:{process}"),
+            Self::ToggleFocus {
+                process,
+                title_contains: Some(title),
+            } => format!("toggle_focus:{process}|{title}"),
+            Self::Clutch { hold, tap } => {
+                format!("clutch:{}|{}", format_vk_list(hold), tap.format())
+            }
             Self::Sequence(steps) => {
                 let inner: Vec<String> = steps.iter().map(Self::describe).collect();
                 format!("sequence:[{}]", inner.join(", "))
@@ -294,6 +361,8 @@ fn escape_text(s: &str) -> String {
 #[derive(Default)]
 pub struct InputEngine {
     active_holds: HashMap<u8, Chord>,
+    active_clutches: HashMap<Control, Vec<u16>>,
+    toggle_return_hwnds: HashMap<(String, Option<String>), usize>,
 }
 
 impl InputEngine {
@@ -323,6 +392,17 @@ impl InputEngine {
                 std::thread::sleep(std::time::Duration::from_millis(*ms));
                 0
             }
+            Action::Focus {
+                process,
+                title_contains,
+            } => execute_focus(process, title_contains.as_deref()),
+            Action::ToggleFocus {
+                process,
+                title_contains,
+            } => self.execute_toggle_focus(process, title_contains.as_deref()),
+            Action::Clutch { hold, tap } => {
+                self.execute_clutch(slot.clutch_owner(), hold, tap)
+            }
             Action::Sequence(steps) => {
                 let mut sent = 0;
                 if let Some((last, head)) = steps.split_last() {
@@ -345,7 +425,14 @@ impl InputEngine {
         Some((chord, sent))
     }
 
-    /// Executes a complete tap action (used for `KnobPress` release when not used as Shift).
+    /// Releases any sticky `Clutch` modifiers owned by `owner`.
+    pub fn release_clutch(&mut self, owner: Control) -> Option<(Vec<u16>, u32)> {
+        let keys = self.active_clutches.remove(&owner)?;
+        let sent = send_keys_up(&keys);
+        Some((keys, sent))
+    }
+
+    /// Executes a complete tap action (used for dual-role key release when not chorded).
     /// Returns the number of Win32 `INPUT` events delivered by `SendInput`.
     pub fn execute_tap(&mut self, action: &Action) -> u32 {
         match action {
@@ -355,6 +442,21 @@ impl InputEngine {
             Action::Delay(ms) => {
                 std::thread::sleep(std::time::Duration::from_millis(*ms));
                 0
+            }
+            Action::Focus {
+                process,
+                title_contains,
+            } => execute_focus(process, title_contains.as_deref()),
+            Action::ToggleFocus {
+                process,
+                title_contains,
+            } => self.execute_toggle_focus(process, title_contains.as_deref()),
+            Action::Clutch { hold, tap } => {
+                // Safe fallback if ever invoked as a standalone tap: hold, tap, release immediately.
+                let mut sent = send_keys_down(hold);
+                sent += send_chord_tap(tap);
+                sent += send_keys_up(hold);
+                sent
             }
             Action::Sequence(steps) => {
                 let mut sent = 0;
@@ -367,10 +469,81 @@ impl InputEngine {
         }
     }
 
-    /// Releases every currently held chord (called on disconnect / shutdown).
+    /// Releases every currently held chord and sticky clutch (called on disconnect / shutdown).
     pub fn release_all(&mut self) {
         for (_, chord) in self.active_holds.drain() {
             send_chord_up(&chord);
+        }
+        for (_, keys) in self.active_clutches.drain() {
+            send_keys_up(&keys);
+        }
+    }
+
+    fn execute_clutch(&mut self, owner: Control, hold: &[u16], tap: &Chord) -> u32 {
+        let mut sent = 0;
+        let already_held = match self.active_clutches.get(&owner) {
+            Some(prev) if prev.as_slice() == hold => true,
+            Some(_) => {
+                if let Some(prev) = self.active_clutches.remove(&owner) {
+                    sent += send_keys_up(&prev);
+                }
+                false
+            }
+            None => false,
+        };
+        if !already_held {
+            sent += send_keys_down(hold);
+            self.active_clutches.insert(owner, hold.to_vec());
+        }
+        sent += send_chord_tap(tap);
+        sent
+    }
+
+    fn execute_toggle_focus(&mut self, process: &str, title_contains: Option<&str>) -> u32 {
+        let key = (
+            process.to_ascii_lowercase(),
+            title_contains.map(|t| t.to_ascii_lowercase()),
+        );
+        let mut saved = self.toggle_return_hwnds.get(&key).copied();
+        let result = crate::window::toggle_focus_window(process, title_contains, &mut saved);
+        if let Some(h) = saved {
+            self.toggle_return_hwnds.insert(key, h);
+        }
+        match result {
+            Some(res) if res.focused => {
+                let direction = match res.direction {
+                    crate::window::ToggleDirection::ToTarget => "to_target",
+                    crate::window::ToggleDirection::ToPrevious => "to_previous",
+                };
+                info!(
+                    direction,
+                    process = %res.target.process,
+                    title = %res.target.title,
+                    "toggled window focus"
+                );
+                1
+            }
+            Some(res) => {
+                let direction = match res.direction {
+                    crate::window::ToggleDirection::ToTarget => "to_target",
+                    crate::window::ToggleDirection::ToPrevious => "to_previous",
+                };
+                warn!(
+                    direction,
+                    process = %res.target.process,
+                    title = %res.target.title,
+                    "matched window for toggle but SetForegroundWindow did not gain focus"
+                );
+                0
+            }
+            None => {
+                warn!(
+                    process,
+                    title_contains = title_contains.unwrap_or(""),
+                    "no matching visible window found to toggle focus"
+                );
+                0
+            }
         }
     }
 }
@@ -378,6 +551,35 @@ impl InputEngine {
 impl Drop for InputEngine {
     fn drop(&mut self) {
         self.release_all();
+    }
+}
+
+fn execute_focus(process: &str, title_contains: Option<&str>) -> u32 {
+    match crate::window::focus_window(process, title_contains) {
+        Some(res) if res.focused => {
+            info!(
+                process = %res.matched.process,
+                title = %res.matched.title,
+                "focused window"
+            );
+            1
+        }
+        Some(res) => {
+            warn!(
+                process = %res.matched.process,
+                title = %res.matched.title,
+                "matched window but SetForegroundWindow did not gain focus"
+            );
+            0
+        }
+        None => {
+            warn!(
+                process,
+                title_contains = title_contains.unwrap_or(""),
+                "no matching visible window found to focus"
+            );
+            0
+        }
     }
 }
 
@@ -394,6 +596,12 @@ fn slot_id(slot: BindingSlot) -> u8 {
         BindingSlot::ShiftK3 => 8,
         BindingSlot::ShiftKnobCw => 9,
         BindingSlot::ShiftKnobCcw => 10,
+        BindingSlot::K1KnobCw => 11,
+        BindingSlot::K1KnobCcw => 12,
+        BindingSlot::K2KnobCw => 13,
+        BindingSlot::K2KnobCcw => 14,
+        BindingSlot::K3KnobCw => 15,
+        BindingSlot::K3KnobCcw => 16,
     }
 }
 
@@ -453,6 +661,20 @@ fn send_inputs(inputs: &[INPUT]) -> u32 {
         );
     }
     sent
+}
+
+fn send_keys_down(vks: &[u16]) -> u32 {
+    let inputs: Vec<INPUT> = vks.iter().map(|&vk| key_input(vk, 0)).collect();
+    send_inputs(&inputs)
+}
+
+fn send_keys_up(vks: &[u16]) -> u32 {
+    let inputs: Vec<INPUT> = vks
+        .iter()
+        .rev()
+        .map(|&vk| key_input(vk, KEYEVENTF_KEYUP))
+        .collect();
+    send_inputs(&inputs)
 }
 
 fn send_chord_down(chord: &Chord) -> u32 {
@@ -655,6 +877,54 @@ mod tests {
         assert_eq!(Action::Scroll(-3).describe(), "scroll:-3");
         assert_eq!(Action::Delay(50).describe(), "delay:50ms");
         assert_eq!(
+            Action::Focus {
+                process: "antigravity.exe".into(),
+                title_contains: None,
+            }
+            .describe(),
+            "focus:antigravity.exe"
+        );
+        assert_eq!(
+            Action::Focus {
+                process: "windowsterminal.exe".into(),
+                title_contains: Some("claude".into()),
+            }
+            .describe(),
+            "focus:windowsterminal.exe|claude"
+        );
+        assert_eq!(
+            Action::ToggleFocus {
+                process: "antigravity.exe".into(),
+                title_contains: None,
+            }
+            .describe(),
+            "toggle_focus:antigravity.exe"
+        );
+        assert_eq!(
+            Action::ToggleFocus {
+                process: "windowsterminal.exe".into(),
+                title_contains: Some("claude".into()),
+            }
+            .describe(),
+            "toggle_focus:windowsterminal.exe|claude"
+        );
+        assert_eq!(
+            Action::Clutch {
+                hold: parse_vk_list("Alt").unwrap(),
+                tap: Chord::parse("Tab").unwrap(),
+            }
+            .describe(),
+            "clutch:Alt|Tab"
+        );
+        assert_eq!(
+            Action::Clutch {
+                hold: parse_vk_list("Alt").unwrap(),
+                tap: Chord::parse("Shift+Tab").unwrap(),
+            }
+            .describe(),
+            "clutch:Alt|Shift+Tab"
+        );
+        assert_eq!(
             Action::Sequence(vec![
                 Action::Tap(Chord::parse("Esc").unwrap()),
                 Action::Text("/compact\n".into()),
@@ -670,5 +940,18 @@ mod tests {
         let inp = key_input(VK_RETURN, 0);
         let scan = unsafe { inp.Anonymous.ki.wScan };
         assert_ne!(scan, 0, "expected non-zero hardware scan code for VK_RETURN");
+    }
+
+    #[test]
+    fn parses_and_formats_vk_lists() {
+        assert_eq!(parse_vk_list("Alt").unwrap(), vec![VK_MENU]);
+        assert_eq!(
+            parse_vk_list("Ctrl+Shift").unwrap(),
+            vec![VK_CONTROL, VK_SHIFT]
+        );
+        assert_eq!(format_vk_list(&[VK_MENU, VK_SHIFT]), "Alt+Shift");
+        assert!(parse_vk_list("").is_err());
+        assert!(parse_vk_list("Alt+").is_err());
+        assert!(parse_vk_list("NotAKey").is_err());
     }
 }

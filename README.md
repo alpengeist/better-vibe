@@ -7,7 +7,7 @@ Native Windows Bluetooth Classic SPP (`RFCOMM`) daemon and CLI for the **Ulanzi 
 - **Direct Bluetooth Classic RFCOMM** — connects straight to the paired `Vibe Key` / `AU05` over Winsock2 `AF_BTH` (`SPP` UUID `00001101-0000-1000-8000-00805F9B34FB`). No dongle and no hardcoded COM port.
 - **Two-Layer Harness Function Mappings** — define logical function names (`<domain>_<action>`) to hotkeys once per AI harness (`[harnesses.<id>.functions]`) or globally (`[functions]`), then map physical Vibe Key slots using either function names (`"fn:agent_send"`) or direct key names (`"key:Esc"`).
 - **Per-App & Window-Title Profiles** — switches mappings with 0 ms overhead based on foreground executable and window title (inheriting `processes` and `title_contains` from the profile's `harness`).
-- **Zero-Latency Base Layer + Knob Shift Layer** — `K2` and `K3` fire immediately on press. Hold `KnobPress` + any key or rotation for Shift-layer chords and macros.
+- **Zero-Latency Base Layer + Chord & Shift Layers** — keys without knob chords fire immediately on press. Keys with knob chords bound (e.g. `k3_knob_cw` / `k3_knob_ccw`) tap on release, or hold a sticky modifier clutch across knob turns (such as `K3` + knob for live Windows `Alt+Tab` app switching). `KnobPress` also acts as a Shift modifier.
 - **Layout-Independent Text Macros** — uses `KEYEVENTF_UNICODE` so `/plan` and `/compact` type identically on QWERTZ and QWERTY keyboards.
 - **BT HID Suppression & Offline Fallback** — optionally writes harmless `F19`–`F24` onboard bindings while running so BT HID does not duplicate keystrokes, and restores `F13`/`Enter`/`Esc`/`Shift+Tab`/wheel on clean exit.
 - **Yellow Indicator LED Hook Server** — exposes `http://127.0.0.1:17420` so AI coding harnesses can reflect running / waiting / idle states on the Vibe Key LED.
@@ -82,7 +82,7 @@ Invoke-RestMethod -Method Post "http://127.0.0.1:17420/led/off"
 
 1. **`[functions]`** — shared/global function-to-action mappings (e.g. `scroll_down`, `dictation_hold`, `copy`, `paste`).
 2. **`[harnesses.<id>]`** — per-harness process matchers and **`[harnesses.<id>.functions]`** registry (using `<domain>_<action>` `snake_case` names such as `agent_send`, `voice_toggle`, `picker_model`). Ships with `antigravity_desktop` mapped to the official Antigravity Desktop Windows shortcuts.
-3. **`[[profiles]]`** — matches foreground windows (inheriting `processes` / `title_contains` from `harness` when omitted) and binds Vibe Key slots (`k1`, `k2`, `k3`, `knob_press`, `knob_cw`, `knob_ccw`, `shift_k1`, `shift_k2`, `shift_k3`, `shift_knob_cw`, `shift_knob_ccw`).
+3. **`[[profiles]]`** — matches foreground windows (inheriting `processes` / `title_contains` from `harness` when omitted) and binds Vibe Key slots (`k1`, `k2`, `k3`, `knob_press`, `knob_cw`, `knob_ccw`, `shift_k1`, `shift_k2`, `shift_k3`, `shift_knob_cw`, `shift_knob_ccw`, plus key+knob chords `k1_knob_cw`, `k1_knob_ccw`, `k2_knob_cw`, `k2_knob_ccw`, `k3_knob_cw`, `k3_knob_ccw`).
 
 ### Unified Action Shorthand (Function Names + Key Names)
 
@@ -94,6 +94,9 @@ Invoke-RestMethod -Method Post "http://127.0.0.1:17420/led/off"
 - `"text:<String>"` — layout-independent Unicode macro (`\n` sends `Enter`)
 - `"scroll:<Delta>"` — mouse wheel delta (negative = scroll down, positive = scroll up)
 - `"delay:<ms>"` — pause in milliseconds between sequence steps (e.g. `"delay:50ms"`, alias: `"sleep:<ms>"`)
+- `"focus:<process>"` — bring a visible window to the foreground (optional title filter: `"focus:<process>|<title>"`, e.g. `"focus:antigravity.exe"` or `"focus:windowsterminal.exe|claude"`)
+- `"toggle_focus:<process>"` — toggle between the target app and whichever other app was active before jumping to it (optional title filter: `"toggle_focus:<process>|<title>"`, alias: `"toggle-focus:"`)
+- `"clutch:<HoldKeys>|<TapChord>"` — hold modifier(s) down across repeated knob turns and release automatically when the chord key is released (e.g. `"clutch:Alt|Tab"`, `"clutch:Alt|Shift+Tab"` for live Windows `Alt+Tab` app switching)
 - `"none"` — unbound / no-op
 
 Supported punctuation key names include both symbols and words: `;`/`Semicolon`, `/`/`Slash`, `` ` ``/`Backtick`, `[`/`LeftBracket`, `\`/`Backslash`, `]`/`RightBracket`, `'`/`Quote`, `,`/`Comma`, `-`/`Minus`, `.`/`Period`, and `=`/`Equal`/`Plus`.
@@ -108,6 +111,9 @@ Still supported anywhere an action string is accepted (including inside `sequenc
 - `{ type = "text", text = "/compact\n" }`
 - `{ type = "scroll", delta = -3 }`
 - `{ type = "delay", ms = 50 }`
+- `{ type = "focus", process = "antigravity.exe", title_contains = "..." }` (`title_contains` optional)
+- `{ type = "toggle_focus", process = "antigravity.exe", title_contains = "..." }` (`title_contains` optional)
+- `{ type = "clutch", hold = "Alt", tap = "Tab" }`
 - `{ type = "sequence", steps = [ "fn:agent_focus_input", "delay:50ms", "fn:voice_toggle" ] }`
 - `{ type = "none" }`
 

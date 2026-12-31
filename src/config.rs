@@ -8,8 +8,8 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
-use crate::input::{Action, Chord};
-use crate::state_machine::BindingSlot;
+use crate::input::{format_vk_list, parse_vk_list, Action, Chord};
+use crate::state_machine::{BindingSlot, ChordFlags};
 use crate::window::ActiveWindow;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -113,6 +113,12 @@ pub struct BindingsConfig {
     pub shift_k3: Option<ActionSpec>,
     pub shift_knob_cw: Option<ActionSpec>,
     pub shift_knob_ccw: Option<ActionSpec>,
+    pub k1_knob_cw: Option<ActionSpec>,
+    pub k1_knob_ccw: Option<ActionSpec>,
+    pub k2_knob_cw: Option<ActionSpec>,
+    pub k2_knob_ccw: Option<ActionSpec>,
+    pub k3_knob_cw: Option<ActionSpec>,
+    pub k3_knob_ccw: Option<ActionSpec>,
 }
 
 /// Either a compact shorthand string (`"fn:agent_send"`, `"key:Ctrl+L"`, `"hold:Ctrl+M"`,
@@ -133,6 +139,20 @@ pub enum ActionConfig {
     Text { text: String },
     Scroll { delta: i32 },
     Delay { ms: u64 },
+    Focus {
+        #[serde(default)]
+        process: String,
+        title_contains: Option<String>,
+    },
+    ToggleFocus {
+        #[serde(default)]
+        process: String,
+        title_contains: Option<String>,
+    },
+    Clutch {
+        hold: String,
+        tap: String,
+    },
     Sequence { steps: Vec<ActionSpec> },
     None,
 }
@@ -206,6 +226,12 @@ pub struct CompiledProfile {
     pub shift_k3: CompiledBinding,
     pub shift_knob_cw: CompiledBinding,
     pub shift_knob_ccw: CompiledBinding,
+    pub k1_knob_cw: CompiledBinding,
+    pub k1_knob_ccw: CompiledBinding,
+    pub k2_knob_cw: CompiledBinding,
+    pub k2_knob_ccw: CompiledBinding,
+    pub k3_knob_cw: CompiledBinding,
+    pub k3_knob_ccw: CompiledBinding,
 }
 
 impl CompiledProfile {
@@ -222,6 +248,23 @@ impl CompiledProfile {
             BindingSlot::ShiftK3 => &self.shift_k3,
             BindingSlot::ShiftKnobCw => &self.shift_knob_cw,
             BindingSlot::ShiftKnobCcw => &self.shift_knob_ccw,
+            BindingSlot::K1KnobCw => &self.k1_knob_cw,
+            BindingSlot::K1KnobCcw => &self.k1_knob_ccw,
+            BindingSlot::K2KnobCw => &self.k2_knob_cw,
+            BindingSlot::K2KnobCcw => &self.k2_knob_ccw,
+            BindingSlot::K3KnobCw => &self.k3_knob_cw,
+            BindingSlot::K3KnobCcw => &self.k3_knob_ccw,
+        }
+    }
+
+    pub fn chord_flags(&self) -> ChordFlags {
+        ChordFlags {
+            k1: !matches!(self.k1_knob_cw.action, Action::None)
+                || !matches!(self.k1_knob_ccw.action, Action::None),
+            k2: !matches!(self.k2_knob_cw.action, Action::None)
+                || !matches!(self.k2_knob_ccw.action, Action::None),
+            k3: !matches!(self.k3_knob_cw.action, Action::None)
+                || !matches!(self.k3_knob_ccw.action, Action::None),
         }
     }
 
@@ -384,6 +427,48 @@ pub fn parse_config(toml_str: &str) -> Result<CompiledConfig> {
                 &p.name,
                 "shift_knob_ccw",
             )?,
+            k1_knob_cw: compile_slot(
+                &resolver,
+                &b.k1_knob_cw,
+                active_harness,
+                &p.name,
+                "k1_knob_cw",
+            )?,
+            k1_knob_ccw: compile_slot(
+                &resolver,
+                &b.k1_knob_ccw,
+                active_harness,
+                &p.name,
+                "k1_knob_ccw",
+            )?,
+            k2_knob_cw: compile_slot(
+                &resolver,
+                &b.k2_knob_cw,
+                active_harness,
+                &p.name,
+                "k2_knob_cw",
+            )?,
+            k2_knob_ccw: compile_slot(
+                &resolver,
+                &b.k2_knob_ccw,
+                active_harness,
+                &p.name,
+                "k2_knob_ccw",
+            )?,
+            k3_knob_cw: compile_slot(
+                &resolver,
+                &b.k3_knob_cw,
+                active_harness,
+                &p.name,
+                "k3_knob_cw",
+            )?,
+            k3_knob_ccw: compile_slot(
+                &resolver,
+                &b.k3_knob_ccw,
+                active_harness,
+                &p.name,
+                "k3_knob_ccw",
+            )?,
         });
     }
 
@@ -445,7 +530,7 @@ impl<'a> Resolver<'a> {
 
         let Some((prefix, rest)) = raw_str.split_once(':') else {
             bail!(
-                "invalid action shorthand '{raw_str}': expected prefix 'fn:', 'key:', 'hold:', 'text:', 'scroll:', 'delay:', or 'none'"
+                "invalid action shorthand '{raw_str}': expected prefix 'fn:', 'key:', 'hold:', 'text:', 'scroll:', 'delay:', 'focus:', 'toggle_focus:', 'clutch:', or 'none'"
             );
         };
         let prefix = prefix.trim().to_ascii_lowercase();
@@ -496,8 +581,30 @@ impl<'a> Resolver<'a> {
                     function: None,
                 })
             }
+            "focus" => {
+                let (proc_part, title_part) = match rest.split_once('|') {
+                    Some((p, t)) => (p, Some(t)),
+                    None => (rest, None),
+                };
+                compile_focus(proc_part, title_part, false, raw_str)
+            }
+            "toggle_focus" | "toggle-focus" => {
+                let (proc_part, title_part) = match rest.split_once('|') {
+                    Some((p, t)) => (p, Some(t)),
+                    None => (rest, None),
+                };
+                compile_focus(proc_part, title_part, true, raw_str)
+            }
+            "clutch" => {
+                let Some((hold_part, tap_part)) = rest.split_once('|') else {
+                    bail!(
+                        "invalid clutch action '{raw_str}': expected 'clutch:<HoldKeys>|<TapChord>' (e.g. 'clutch:Alt|Tab')"
+                    );
+                };
+                compile_clutch(hold_part, tap_part, raw_str)
+            }
             other => bail!(
-                "unknown action prefix '{other}:' in '{raw_str}': expected 'fn:', 'key:', 'hold:', 'text:', 'scroll:', 'delay:', or 'none'"
+                "unknown action prefix '{other}:' in '{raw_str}': expected 'fn:', 'key:', 'hold:', 'text:', 'scroll:', 'delay:', 'focus:', 'toggle_focus:', 'clutch:', or 'none'"
             ),
         }
     }
@@ -537,6 +644,15 @@ impl<'a> Resolver<'a> {
                 spec: format!("delay:{ms}ms"),
                 function: None,
             }),
+            ActionConfig::Focus {
+                process,
+                title_contains,
+            } => compile_focus(process, title_contains.as_deref(), false, "focus"),
+            ActionConfig::ToggleFocus {
+                process,
+                title_contains,
+            } => compile_focus(process, title_contains.as_deref(), true, "toggle_focus"),
+            ActionConfig::Clutch { hold, tap } => compile_clutch(hold, tap, "clutch"),
             ActionConfig::Sequence { steps } => {
                 let mut compiled = Vec::with_capacity(steps.len());
                 let mut specs = Vec::with_capacity(steps.len());
@@ -628,6 +744,56 @@ impl<'a> Resolver<'a> {
     }
 }
 
+fn compile_focus(
+    raw_process: &str,
+    raw_title: Option<&str>,
+    toggle: bool,
+    ctx: &str,
+) -> Result<CompiledBinding> {
+    let kind = if toggle { "toggle_focus" } else { "focus" };
+    let process = raw_process.trim().to_string();
+    let title_contains = raw_title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if process.is_empty() && title_contains.is_none() {
+        bail!("invalid {kind} action '{ctx}': specify a process name and/or title_contains");
+    }
+    let spec = match &title_contains {
+        Some(t) => format!("{kind}:{process}|{t}"),
+        None => format!("{kind}:{process}"),
+    };
+    let action = if toggle {
+        Action::ToggleFocus {
+            process,
+            title_contains,
+        }
+    } else {
+        Action::Focus {
+            process,
+            title_contains,
+        }
+    };
+    Ok(CompiledBinding {
+        action,
+        spec,
+        function: None,
+    })
+}
+
+fn compile_clutch(raw_hold: &str, raw_tap: &str, ctx: &str) -> Result<CompiledBinding> {
+    let hold = parse_vk_list(raw_hold)
+        .with_context(|| format!("invalid hold keys in clutch action '{ctx}'"))?;
+    let tap = Chord::parse(raw_tap)
+        .with_context(|| format!("invalid tap chord in clutch action '{ctx}'"))?;
+    let spec = format!("clutch:{}|{}", format_vk_list(&hold), tap.format());
+    Ok(CompiledBinding {
+        action: Action::Clutch { hold, tap },
+        spec,
+        function: None,
+    })
+}
+
 fn default_true() -> bool {
     true
 }
@@ -654,6 +820,9 @@ pub fn default_config_toml() -> &'static str {
 #                          "text:<String>" (e.g. "text:/compact\n")
 #                          "scroll:<Delta>" (negative = down, positive = up)
 #                          "delay:<ms>"    (e.g. "delay:50ms" inside sequences)
+#                          "focus:<proc>"        (e.g. "focus:antigravity.exe" or "focus:proc|title")
+#                          "toggle_focus:<proc>" (toggle between target app and previous app)
+#                          "clutch:<Hold>|<Tap>" (hold modifier across knob turns, release on key up)
 #                          "none"
 #      Legacy structured tables ({ type = "tap", keys = "..." }, etc.) still work.
 #
@@ -691,6 +860,11 @@ paste = "key:Ctrl+V"
 undo = "key:Ctrl+Z"
 tab_next = "key:Ctrl+Tab"
 tab_prev = "key:Ctrl+Shift+Tab"
+focus_antigravity = "focus:antigravity.exe"
+toggle_antigravity = "toggle_focus:antigravity.exe"
+# Live Windows Alt+Tab app switcher (hold a key like K3, turn knob to step, release key to switch)
+app_switch_next = "clutch:Alt|Tab"
+app_switch_prev = "clutch:Alt|Shift+Tab"
 
 # --- Antigravity Desktop Harness Function-to-Hotkey Registry ---
 # Official Windows defaults from https://antigravity.google/docs/cheatsheet.md
@@ -786,16 +960,20 @@ k1 = "fn:voice_focus_toggle"
 k2 = "fn:agent_send"
 # Explicit key name (safe Esc without risking Ctrl+D split when idle)
 k3 = "key:Esc"
-knob_press = "fn:agent_accept"
+# Press the knob to toggle between Antigravity Desktop and the previous app.
+knob_press = "fn:toggle_antigravity"
 knob_cw = "fn:scroll_down"
 knob_ccw = "fn:scroll_up"
 
+# Hold K3 + turn knob for live Windows Alt+Tab app switcher (releasing K3 switches apps).
+k3_knob_cw = "fn:app_switch_next"
+k3_knob_ccw = "fn:app_switch_prev"
+
 # Hold KnobPress + control for Shift layer:
 shift_k1 = "fn:agent_focus_input"
-shift_k2 = "fn:agent_cancel"
-shift_k3 = "fn:agent_reject"
-shift_knob_cw = "fn:chat_next"
-shift_knob_ccw = "fn:chat_prev"
+shift_k2 = "fn:agent_accept"
+# Alternative for shift_k3: "fn:agent_reject"
+shift_k3 = "fn:agent_cancel"
 
 # --- Global Fallback Profile ---
 [[profiles]]
@@ -806,14 +984,17 @@ default = true
 k1 = "fn:dictation_hold"
 k2 = "key:Enter"
 k3 = "key:Esc"
-knob_press = "fn:tab_next"
+# Press the knob from any other app to jump to Antigravity Desktop; press again to jump back.
+knob_press = "fn:toggle_antigravity"
 knob_cw = "fn:scroll_down"
 knob_ccw = "fn:scroll_up"
 
+# Hold K3 + turn knob for live Windows Alt+Tab app switcher (releasing K3 switches apps).
+k3_knob_cw = "fn:app_switch_next"
+k3_knob_ccw = "fn:app_switch_prev"
+
 shift_k1 = "fn:paste"
 shift_k3 = "fn:copy"
-shift_knob_cw = "fn:tab_next"
-shift_knob_ccw = "fn:tab_prev"
 "#
 }
 
@@ -859,11 +1040,86 @@ mod tests {
         assert_eq!(cw.function.as_deref(), Some("global.scroll_down"));
         assert_eq!(cw.action.describe(), "scroll:-3");
 
+        let ag_knob = ag_profile.binding_for(BindingSlot::KnobPress);
+        assert_eq!(ag_knob.spec, "fn:toggle_antigravity");
+        assert_eq!(
+            ag_knob.function.as_deref(),
+            Some("global.toggle_antigravity")
+        );
+        assert_eq!(ag_knob.action.describe(), "toggle_focus:antigravity.exe");
+        assert_eq!(
+            ag_profile.binding_for(BindingSlot::ShiftK2).spec,
+            "fn:agent_accept"
+        );
+        assert_eq!(
+            ag_profile.binding_for(BindingSlot::ShiftK3).spec,
+            "fn:agent_cancel"
+        );
+        assert_eq!(
+            ag_profile.chord_flags(),
+            ChordFlags {
+                k1: false,
+                k2: false,
+                k3: true,
+            }
+        );
+        assert_eq!(
+            ag_profile.binding_for(BindingSlot::K3KnobCw).action.describe(),
+            "clutch:Alt|Tab"
+        );
+        assert_eq!(
+            ag_profile.binding_for(BindingSlot::K3KnobCcw).action.describe(),
+            "clutch:Alt|Shift+Tab"
+        );
+        assert_eq!(
+            ag_profile.binding_for(BindingSlot::ShiftKnobCw).action,
+            Action::None
+        );
+        assert_eq!(
+            ag_profile.binding_for(BindingSlot::ShiftKnobCcw).action,
+            Action::None
+        );
+
         let browser = ActiveWindow {
             process: "chrome.exe".into(),
             title: "GitHub".into(),
         };
-        assert_eq!(cfg.match_profile(&browser).unwrap().name, "default");
+        let default_profile = cfg.match_profile(&browser).unwrap();
+        assert_eq!(default_profile.name, "default");
+        let default_knob = default_profile.binding_for(BindingSlot::KnobPress);
+        assert_eq!(default_knob.spec, "fn:toggle_antigravity");
+        assert_eq!(
+            default_knob.function.as_deref(),
+            Some("global.toggle_antigravity")
+        );
+        assert_eq!(
+            default_knob.action.describe(),
+            "toggle_focus:antigravity.exe"
+        );
+        assert_eq!(
+            default_profile.chord_flags(),
+            ChordFlags {
+                k1: false,
+                k2: false,
+                k3: true,
+            }
+        );
+        assert_eq!(
+            default_profile.binding_for(BindingSlot::K3KnobCw).action.describe(),
+            "clutch:Alt|Tab"
+        );
+        assert_eq!(
+            default_profile.binding_for(BindingSlot::K3KnobCcw).action.describe(),
+            "clutch:Alt|Shift+Tab"
+        );
+        assert_eq!(
+            default_profile.binding_for(BindingSlot::ShiftKnobCw).action,
+            Action::None
+        );
+        assert_eq!(
+            default_profile.binding_for(BindingSlot::ShiftKnobCcw).action,
+            Action::None
+        );
     }
 
     #[test]
@@ -983,5 +1239,122 @@ name = "bad"
 k1 = "bogus:Enter"
 "#;
         assert!(parse_config(bad_prefix).is_err());
+
+        let empty_focus_shorthand = r#"
+[[profiles]]
+name = "bad"
+[profiles.bindings]
+k1 = "focus:"
+"#;
+        assert!(parse_config(empty_focus_shorthand).is_err());
+
+        let empty_focus_table = r#"
+[[profiles]]
+name = "bad"
+[profiles.bindings]
+k1 = { type = "focus" }
+"#;
+        assert!(parse_config(empty_focus_table).is_err());
+
+        let empty_toggle_shorthand = r#"
+[[profiles]]
+name = "bad"
+[profiles.bindings]
+k1 = "toggle_focus:"
+"#;
+        assert!(parse_config(empty_toggle_shorthand).is_err());
+
+        let empty_toggle_table = r#"
+[[profiles]]
+name = "bad"
+[profiles.bindings]
+k1 = { type = "toggle_focus" }
+"#;
+        assert!(parse_config(empty_toggle_table).is_err());
+
+        let bad_clutch = r#"
+[[profiles]]
+name = "bad"
+[profiles.bindings]
+k3_knob_cw = "clutch:Alt"
+"#;
+        assert!(parse_config(bad_clutch).is_err());
+    }
+
+    #[test]
+    fn parses_clutch_shorthand_and_table() {
+        let toml = r#"
+[[profiles]]
+name = "default"
+default = true
+[profiles.bindings]
+k3_knob_cw = "clutch:Alt|Tab"
+k3_knob_ccw = "clutch:Alt|Shift+Tab"
+k2_knob_cw = { type = "clutch", hold = "Ctrl", tap = "Tab" }
+"#;
+        let cfg = parse_config(toml).unwrap();
+        let p = &cfg.profiles[0];
+        assert_eq!(
+            p.chord_flags(),
+            ChordFlags {
+                k1: false,
+                k2: true,
+                k3: true,
+            }
+        );
+        assert_eq!(
+            p.binding_for(BindingSlot::K3KnobCw).action.describe(),
+            "clutch:Alt|Tab"
+        );
+        assert_eq!(
+            p.binding_for(BindingSlot::K3KnobCcw).action.describe(),
+            "clutch:Alt|Shift+Tab"
+        );
+        assert_eq!(
+            p.binding_for(BindingSlot::K2KnobCw).action.describe(),
+            "clutch:Ctrl|Tab"
+        );
+    }
+
+    #[test]
+    fn parses_focus_shorthand_and_table() {
+        let toml = r#"
+[[profiles]]
+name = "default"
+default = true
+[profiles.bindings]
+k1 = "focus:antigravity.exe"
+k2 = "focus:windowsterminal.exe|claude"
+k3 = { type = "focus", process = "code.exe", title_contains = "vibekey" }
+shift_k1 = "toggle_focus:antigravity.exe"
+shift_k2 = "toggle_focus:windowsterminal.exe|claude"
+shift_k3 = { type = "toggle_focus", process = "code.exe", title_contains = "vibekey" }
+"#;
+        let cfg = parse_config(toml).unwrap();
+        let p = &cfg.profiles[0];
+        assert_eq!(
+            p.binding_for(BindingSlot::K1).action.describe(),
+            "focus:antigravity.exe"
+        );
+        assert_eq!(
+            p.binding_for(BindingSlot::K2).action.describe(),
+            "focus:windowsterminal.exe|claude"
+        );
+        assert_eq!(
+            p.binding_for(BindingSlot::K3).action.describe(),
+            "focus:code.exe|vibekey"
+        );
+        assert_eq!(
+            p.binding_for(BindingSlot::ShiftK1).action.describe(),
+            "toggle_focus:antigravity.exe"
+        );
+        assert_eq!(
+            p.binding_for(BindingSlot::ShiftK2).action.describe(),
+            "toggle_focus:windowsterminal.exe|claude"
+        );
+        assert_eq!(
+            p.binding_for(BindingSlot::ShiftK3).action.describe(),
+            "toggle_focus:code.exe|vibekey"
+        );
     }
 }
