@@ -1,0 +1,173 @@
+# vibekey configuration — native Bluetooth SPP daemon for Ulanzi AU05 Vibe Key
+#
+# Two-layer mapping model:
+#   1. [functions] and [harnesses.<id>.functions] map logical function names
+#      (<domain>_<action>) to key chords, holds, text macros, or scroll deltas.
+#   2. [[profiles]] map physical Vibe Key slots to either:
+#        - function names: "fn:<name>" (harness-scoped, falls back to [functions])
+#                          "fn:<harness>.<name>" or "fn:global.<name>"
+#        - key names:      "key:<Chord>"   (e.g. "key:Esc", "key:Ctrl+/")
+#                          "hold:<Chord>"  (e.g. "hold:Ctrl+M", "hold:Win+H")
+#                          "text:<String>" (e.g. "text:/compact\n")
+#                          "scroll:<Delta>" (negative = down, positive = up)
+#                          "delay:<ms>"    (e.g. "delay:50ms" inside sequences)
+#                          "none"
+#      Legacy structured tables ({ type = "tap", keys = "..." }, etc.) still work.
+#
+# Run `vibekey inspect` to see every function name paired with its resolved key name.
+# Run `vibekey windows` to inspect foreground process names and window titles.
+#
+# Note on non-US layouts (e.g. German QWERTZ):
+#   Win32 VK_OEM_* codes follow US QWERTY physical positions. If a punctuation hotkey
+#   (like Ctrl+/, Ctrl+;, Ctrl+[, Ctrl+]) differs on your layout, override that one
+#   entry in [harnesses.antigravity_desktop.functions] or customize it in Antigravity
+#   Desktop under Settings > Shortcuts (Ctrl+Shift+/).
+
+[device]
+# Optional explicit MAC (omit to auto-discover paired "Vibe Key" / "AU05").
+# mac = "A4C1382DE3AF"
+suppress_bt_hid = true
+restore_fallback_on_exit = true
+# Optional timers in seconds (0 = disabled). Uncomment to apply on connect.
+# standby_secs = 0
+# sleep_secs = 3600
+reconnect_delay_ms = 1500
+
+[server]
+control_port = 17420
+
+# --- Shared / Global Functions ---
+[functions]
+scroll_down = "scroll:-2"
+scroll_up = "scroll:2"
+dictation_hold = "hold:Win+H"
+enter = "key:Enter"
+escape = "key:Esc"
+copy = "key:Ctrl+C"
+paste = "key:Ctrl+V"
+undo = "key:Ctrl+Z"
+tab_next = "key:Ctrl+Tab"
+tab_prev = "key:Ctrl+Shift+Tab"
+
+# --- Antigravity Desktop Harness Function-to-Hotkey Registry ---
+# Official Windows defaults from https://antigravity.google/docs/cheatsheet.md
+[harnesses.antigravity_desktop]
+processes = ["antigravity.exe"]
+
+[harnesses.antigravity_desktop.functions]
+# Agent & Message Box
+agent_focus_input = "key:Ctrl+L"           # Also quotes selected text (alt: Ctrl+I)
+agent_send = "key:Enter"
+agent_new_line = "key:Shift+Enter"
+agent_cancel = "key:Ctrl+D"                # Context-sensitive: cancels when running, splits right otherwise
+agent_accept = "key:Alt+Enter"
+agent_reject = "key:Alt+Shift+Backspace"
+
+# Voice
+voice_toggle = "key:Ctrl+M"                # Start/stop voice input
+# Focus message box first (Ctrl+L) so voice toggle works even when focus is in the built-in browser.
+voice_focus_toggle = { type = "sequence", steps = ["fn:agent_focus_input", "delay:50ms", "fn:voice_toggle"] }
+voice_hold = "hold:Ctrl+M"                 # Hold-to-talk (on plans using hold mode)
+voice_mute_mic = "key:Alt+M"
+voice_mute_speaker = "key:Alt+Shift+M"
+
+# Search & Pickers
+picker_conversations = "key:Ctrl+K"
+picker_files = "key:Ctrl+P"
+picker_commands = "key:Ctrl+Shift+P"
+picker_projects = "key:Ctrl+Shift+K"
+picker_model = "key:Ctrl+/"
+picker_project = "key:Ctrl+;"
+picker_environment = "key:Ctrl+."
+search_workspace = "key:Ctrl+Shift+F"
+search_find = "key:Ctrl+F"
+
+# Navigation
+nav_back = "key:Ctrl+["
+nav_forward = "key:Ctrl+]"
+
+# Conversations
+chat_new = "key:Ctrl+N"
+chat_prev = "key:Alt+Up"
+chat_next = "key:Alt+Down"
+chat_prev_turn = "key:Ctrl+Alt+["
+chat_next_turn = "key:Ctrl+Alt+]"
+chat_split_right = "key:Ctrl+D"
+chat_split_down = "key:Ctrl+Shift+D"
+chat_pin = "key:Alt+Shift+P"
+chat_archive = "key:Ctrl+Alt+A"
+
+# Selected Text
+selection_quote = "key:Ctrl+L"
+selection_comment = "key:Ctrl+Alt+M"
+selection_side_question = "key:Ctrl+E"
+
+# Panels & Layout
+panel_sidebar = "key:Ctrl+B"
+panel_side = "key:Ctrl+Shift+B"
+panel_side_maximize = "key:Ctrl+Shift+M"
+panel_tab_new = "key:Ctrl+T"
+panel_tab_reopen = "key:Ctrl+Shift+T"
+panel_tab_next = "key:Ctrl+Tab"
+panel_tab_prev = "key:Ctrl+Shift+Tab"
+panel_tab_close = "key:Ctrl+W"
+panel_terminal = "key:Ctrl+J"              # Alt: Ctrl+`
+panel_overview = "key:Ctrl+Alt+O"
+
+# View & App
+view_zoom_in = "key:Ctrl+="
+view_zoom_out = "key:Ctrl+-"
+view_zoom_reset = "key:Ctrl+0"
+app_settings = "key:Ctrl+,"
+app_settings_search = "key:Ctrl+Alt+,"
+app_shortcuts = "key:Ctrl+Shift+/"
+
+# Slash Commands
+cmd_plan = "text:/plan\n"
+cmd_compact = "text:/compact\n"
+cmd_btw = "text:/btw "
+cmd_goal = "text:/goal\n"
+cmd_grill_me = "text:/grill-me\n"
+cmd_boost = "text:/boost\n"
+cmd_swarm = "text:/swarm\n"
+
+# --- Antigravity Desktop Profile ---
+[[profiles]]
+name = "antigravity-desktop"
+harness = "antigravity_desktop"
+
+[profiles.bindings]
+# Base layer:
+# Alternatives for k1: "fn:voice_toggle", "fn:voice_hold", or "fn:dictation_hold" (Win+H)
+k1 = "fn:voice_focus_toggle"
+k2 = "fn:agent_send"
+# Explicit key name (safe Esc without risking Ctrl+D split when idle)
+k3 = "key:Esc"
+knob_press = "fn:agent_accept"
+knob_cw = "fn:scroll_down"
+knob_ccw = "fn:scroll_up"
+
+# Hold KnobPress + control for Shift layer:
+shift_k1 = "fn:agent_focus_input"
+shift_k2 = "fn:agent_cancel"
+shift_k3 = "fn:agent_reject"
+shift_knob_cw = "fn:chat_next"
+shift_knob_ccw = "fn:chat_prev"
+
+# --- Global Fallback Profile ---
+[[profiles]]
+name = "default"
+default = true
+
+[profiles.bindings]
+k1 = "fn:dictation_hold"
+k2 = "key:Enter"
+k3 = "key:Esc"
+knob_press = "fn:tab_next"
+knob_cw = "fn:scroll_down"
+knob_ccw = "fn:scroll_up"
+
+shift_k1 = "fn:paste"
+shift_k3 = "fn:copy"
+shift_knob_cw = "fn:tab_next"
+shift_knob_ccw = "fn:tab_prev"
