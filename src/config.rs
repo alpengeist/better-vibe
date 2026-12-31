@@ -862,6 +862,8 @@ tab_next = "key:Ctrl+Tab"
 tab_prev = "key:Ctrl+Shift+Tab"
 focus_antigravity = "focus:antigravity.exe"
 toggle_antigravity = "toggle_focus:antigravity.exe"
+focus_gemini = "focus:gemini.exe"
+toggle_gemini = "toggle_focus:gemini.exe"
 # Live Windows Alt+Tab app switcher (hold a key like K3, turn knob to step, release key to switch)
 app_switch_next = "clutch:Alt|Tab"
 app_switch_prev = "clutch:Alt|Shift+Tab"
@@ -948,6 +950,50 @@ cmd_grill_me = "text:/grill-me\n"
 cmd_boost = "text:/boost\n"
 cmd_swarm = "text:/swarm\n"
 
+# --- Google Gemini Desktop Harness Function-to-Hotkey Registry ---
+# Verified from local Gemini.exe v1.29.3 (Electron menu + %APPDATA%\Gemini\settings.json)
+# and embedded gemini.google.com web shortcuts.
+[harnesses.gemini_desktop]
+processes = ["gemini.exe"]
+
+[harnesses.gemini_desktop.functions]
+# Agent & Message Box
+agent_send = "key:Enter"
+agent_new_line = "key:Shift+Enter"
+agent_dismiss = "key:Esc"                  # Dismisses overlay / mini-chat
+
+# Voice (note: fn:dictation_hold -> Win+H is also available in [functions])
+voice_speak_to_window = "key:Alt+Shift+D"  # Gemini Desktop built-in Speak-to-Window (stcShortcut)
+
+# Search & Conversations (embedded gemini.google.com shortcuts)
+chat_new = "key:Ctrl+Shift+O"
+picker_conversations = "key:Ctrl+Shift+K"
+app_shortcuts = "key:Ctrl+/"
+
+# App & Window Controls
+app_open_full_chat = "key:Alt+Shift+G"     # Global full-chat shortcut (settings.json: shortcut)
+app_open_mini_chat = "key:Alt+G"           # Global mini-chat shortcut (settings.json: minichatShortcut)
+app_settings = "key:Ctrl+,"
+app_reload = "key:Ctrl+R"
+app_force_reload = "key:Ctrl+Shift+R"
+app_fullscreen = "key:F11"
+app_minimize = "key:Ctrl+M"                # Note: Ctrl+M minimizes Gemini Desktop (unlike Antigravity!)
+app_close_window = "key:Ctrl+W"
+app_quit = "key:Ctrl+Q"
+
+# View
+view_zoom_in = "key:Ctrl+="
+view_zoom_out = "key:Ctrl+-"
+view_zoom_reset = "key:Ctrl+0"
+
+# Edit
+edit_undo = "key:Ctrl+Z"
+edit_redo = "key:Ctrl+Y"
+edit_copy = "key:Ctrl+C"
+edit_paste = "key:Ctrl+V"
+edit_cut = "key:Ctrl+X"
+edit_select_all = "key:Ctrl+A"
+
 # --- Antigravity Desktop Profile ---
 [[profiles]]
 name = "antigravity-desktop"
@@ -974,6 +1020,33 @@ shift_k1 = "fn:agent_focus_input"
 shift_k2 = "fn:agent_accept"
 # Alternative for shift_k3: "fn:agent_reject"
 shift_k3 = "fn:agent_cancel"
+
+# --- Google Gemini Desktop Profile ---
+[[profiles]]
+name = "gemini-desktop"
+harness = "gemini_desktop"
+
+[profiles.bindings]
+# Base layer (mirrors Antigravity Desktop):
+# Alternative for k1: "fn:dictation_hold" (Win+H)
+k1 = "fn:voice_speak_to_window"
+k2 = "fn:agent_send"
+k3 = "key:Esc"
+# Press the knob to toggle between Gemini Desktop and Antigravity Desktop
+# (alternative: "fn:toggle_gemini").
+knob_press = "fn:toggle_antigravity"
+knob_cw = "fn:scroll_down"
+knob_ccw = "fn:scroll_up"
+
+# Hold K3 + turn knob for live Windows Alt+Tab app switcher (releasing K3 switches apps).
+k3_knob_cw = "fn:app_switch_next"
+k3_knob_ccw = "fn:app_switch_prev"
+
+# Hold KnobPress + control for Shift layer:
+shift_k1 = "fn:chat_new"
+shift_k2 = "fn:picker_conversations"
+# Alternatives for shift_k3: "fn:copy" or "fn:app_settings"
+shift_k3 = "fn:app_open_mini_chat"
 
 # --- Global Fallback Profile ---
 [[profiles]]
@@ -1006,7 +1079,8 @@ mod tests {
     fn default_config_parses_and_matches_antigravity_and_default() {
         let cfg = parse_config(default_config_toml()).expect("default config must parse");
         assert!(cfg.harnesses.contains_key("antigravity_desktop"));
-        assert_eq!(cfg.profiles.len(), 2);
+        assert!(cfg.harnesses.contains_key("gemini_desktop"));
+        assert_eq!(cfg.profiles.len(), 3);
 
         let ag = ActiveWindow {
             process: "Antigravity.exe".into(),
@@ -1078,6 +1152,88 @@ mod tests {
         assert_eq!(
             ag_profile.binding_for(BindingSlot::ShiftKnobCcw).action,
             Action::None
+        );
+
+        let gemini = ActiveWindow {
+            process: "Gemini.exe".into(),
+            title: "Google Gemini".into(),
+        };
+        let gemini_profile = cfg.match_profile(&gemini).unwrap();
+        assert_eq!(gemini_profile.name, "gemini-desktop");
+        assert_eq!(gemini_profile.harness.as_deref(), Some("gemini_desktop"));
+        assert_eq!(
+            gemini_profile.binding_for(BindingSlot::K1).spec,
+            "fn:voice_speak_to_window"
+        );
+        assert_eq!(
+            gemini_profile.binding_for(BindingSlot::K1).action.describe(),
+            "key:Alt+Shift+D"
+        );
+        assert_eq!(
+            gemini_profile.binding_for(BindingSlot::K2).spec,
+            "fn:agent_send"
+        );
+        assert_eq!(
+            gemini_profile.binding_for(BindingSlot::K2).action.describe(),
+            "key:Enter"
+        );
+        assert_eq!(
+            gemini_profile.binding_for(BindingSlot::K3).action.describe(),
+            "key:Esc"
+        );
+        assert_eq!(
+            gemini_profile.binding_for(BindingSlot::KnobPress).spec,
+            "fn:toggle_antigravity"
+        );
+        assert_eq!(
+            gemini_profile
+                .binding_for(BindingSlot::KnobPress)
+                .action
+                .describe(),
+            "toggle_focus:antigravity.exe"
+        );
+        assert_eq!(
+            gemini_profile.chord_flags(),
+            ChordFlags {
+                k1: false,
+                k2: false,
+                k3: true,
+            }
+        );
+        assert_eq!(
+            gemini_profile
+                .binding_for(BindingSlot::K3KnobCw)
+                .action
+                .describe(),
+            "clutch:Alt|Tab"
+        );
+        assert_eq!(
+            gemini_profile
+                .binding_for(BindingSlot::K3KnobCcw)
+                .action
+                .describe(),
+            "clutch:Alt|Shift+Tab"
+        );
+        assert_eq!(
+            gemini_profile
+                .binding_for(BindingSlot::ShiftK1)
+                .action
+                .describe(),
+            "key:Ctrl+Shift+O"
+        );
+        assert_eq!(
+            gemini_profile
+                .binding_for(BindingSlot::ShiftK2)
+                .action
+                .describe(),
+            "key:Ctrl+Shift+K"
+        );
+        assert_eq!(
+            gemini_profile
+                .binding_for(BindingSlot::ShiftK3)
+                .action
+                .describe(),
+            "key:Alt+G"
         );
 
         let browser = ActiveWindow {
