@@ -17,6 +17,8 @@ pub struct Config {
     #[serde(default)]
     pub device: DeviceConfig,
     #[serde(default)]
+    pub audio: AudioConfig,
+    #[serde(default)]
     pub server: ServerConfig,
     /// Shared/global function-to-action mappings (referenced as `fn:<name>` or `fn:global.<name>`).
     #[serde(default)]
@@ -56,6 +58,36 @@ impl Default for DeviceConfig {
             standby_secs: None,
             sleep_secs: None,
             reconnect_delay_ms: default_reconnect_ms(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AudioConfig {
+    /// Automatically set the Vibe Key microphone as Windows default input (Console/Multimedia/Communications).
+    #[serde(default = "default_true")]
+    pub ensure_mic_default: bool,
+    /// Case-insensitive substrings used to match the Vibe Key audio endpoints.
+    #[serde(default = "default_mic_match")]
+    pub mic_match: Vec<String>,
+    /// Unmute the matched Vibe Key microphone if Windows muted it (and lift 0% gain to 80%).
+    #[serde(default = "default_true")]
+    pub unmute_mic: bool,
+    /// Optional minimum capture volume percentage (0..=100). If omitted, preserves user's gain unless 0%.
+    pub min_mic_volume_percent: Option<u8>,
+    /// Redirect Windows Render roles away from the speakerless Vibe Key HFP playback endpoint.
+    #[serde(default = "default_true")]
+    pub avoid_vibekey_output: bool,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            ensure_mic_default: true,
+            mic_match: default_mic_match(),
+            unmute_mic: true,
+            min_mic_volume_percent: None,
+            avoid_vibekey_output: true,
         }
     }
 }
@@ -202,6 +234,7 @@ pub struct CompiledHarness {
 #[derive(Debug, Clone)]
 pub struct CompiledConfig {
     pub device: DeviceConfig,
+    pub audio: AudioConfig,
     pub server: ServerConfig,
     pub functions: BTreeMap<String, CompiledBinding>,
     pub harnesses: BTreeMap<String, CompiledHarness>,
@@ -474,6 +507,7 @@ pub fn parse_config(toml_str: &str) -> Result<CompiledConfig> {
 
     Ok(CompiledConfig {
         device: raw.device,
+        audio: raw.audio,
         server: raw.server,
         functions: compiled_functions,
         harnesses: compiled_harnesses,
@@ -798,6 +832,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_mic_match() -> Vec<String> {
+    vec!["vibe key".into(), "au05".into()]
+}
+
 fn default_reconnect_ms() -> u64 {
     1500
 }
@@ -844,6 +882,18 @@ restore_fallback_on_exit = true
 # standby_secs = 0
 # sleep_secs = 3600
 reconnect_delay_ms = 1500
+
+[audio]
+# Ensure the Vibe Key mic is set as Windows default input across all roles on startup & BT reconnect.
+ensure_mic_default = true
+# Case-insensitive substrings used to match Vibe Key audio endpoints.
+mic_match = ["vibe key", "au05"]
+# Unmute the matched Vibe Key mic if muted (and raise 0% volume to 80%).
+unmute_mic = true
+# Optional minimum capture volume percent (0..=100). Leave commented to keep your gain unless 0%.
+# min_mic_volume_percent = 70
+# Redirect Windows Render roles away from the speakerless Vibe Key Hands-Free playback endpoint.
+avoid_vibekey_output = true
 
 [server]
 control_port = 17420
@@ -1512,5 +1562,37 @@ shift_k3 = { type = "toggle_focus", process = "code.exe", title_contains = "vibe
             p.binding_for(BindingSlot::ShiftK3).action.describe(),
             "toggle_focus:code.exe|vibekey"
         );
+    }
+
+    #[test]
+    fn audio_config_defaults_and_overrides() {
+        let minimal = parse_config("").expect("empty config must parse with defaults");
+        assert!(minimal.audio.ensure_mic_default);
+        assert_eq!(minimal.audio.mic_match, vec!["vibe key", "au05"]);
+        assert!(minimal.audio.unmute_mic);
+        assert_eq!(minimal.audio.min_mic_volume_percent, None);
+        assert!(minimal.audio.avoid_vibekey_output);
+
+        let default_cfg = parse_config(default_config_toml()).expect("default config must parse");
+        assert!(default_cfg.audio.ensure_mic_default);
+        assert_eq!(default_cfg.audio.mic_match, vec!["vibe key", "au05"]);
+        assert!(default_cfg.audio.unmute_mic);
+        assert_eq!(default_cfg.audio.min_mic_volume_percent, None);
+        assert!(default_cfg.audio.avoid_vibekey_output);
+
+        let custom_toml = r#"
+[audio]
+ensure_mic_default = false
+mic_match = ["my mic", "usb"]
+unmute_mic = false
+min_mic_volume_percent = 75
+avoid_vibekey_output = false
+"#;
+        let custom = parse_config(custom_toml).expect("custom audio config must parse");
+        assert!(!custom.audio.ensure_mic_default);
+        assert_eq!(custom.audio.mic_match, vec!["my mic", "usb"]);
+        assert!(!custom.audio.unmute_mic);
+        assert_eq!(custom.audio.min_mic_volume_percent, Some(75));
+        assert!(!custom.audio.avoid_vibekey_output);
     }
 }

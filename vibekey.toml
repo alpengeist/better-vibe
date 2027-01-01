@@ -36,6 +36,18 @@ restore_fallback_on_exit = true
 # sleep_secs = 3600
 reconnect_delay_ms = 1500
 
+[audio]
+# Ensure the Vibe Key mic is set as Windows default input across all roles on startup & BT reconnect.
+ensure_mic_default = true
+# Case-insensitive substrings used to match Vibe Key audio endpoints.
+mic_match = ["vibe key", "au05"]
+# Unmute the matched Vibe Key mic if muted (and raise 0% volume to 80%).
+unmute_mic = true
+# Optional minimum capture volume percent (0..=100). Leave commented to keep your gain unless 0%.
+# min_mic_volume_percent = 70
+# Redirect Windows Render roles away from the speakerless Vibe Key Hands-Free playback endpoint.
+avoid_vibekey_output = true
+
 [server]
 control_port = 17420
 

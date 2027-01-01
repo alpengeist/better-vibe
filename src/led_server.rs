@@ -23,6 +23,7 @@ pub struct DaemonStatus {
     pub mac: Option<String>,
     pub battery: Option<u8>,
     pub active_profile: String,
+    pub mic_device: Option<String>,
 }
 
 impl DaemonStatus {
@@ -35,8 +36,12 @@ impl DaemonStatus {
             Some(b) => b.to_string(),
             None => "null".to_string(),
         };
+        let mic_device = match &self.mic_device {
+            Some(m) => format!("\"{}\"", escape_json(m)),
+            None => "null".to_string(),
+        };
         format!(
-            "{{\"connected\":{},\"mac\":{mac},\"battery\":{battery},\"active_profile\":\"{}\"}}",
+            "{{\"connected\":{},\"mac\":{mac},\"battery\":{battery},\"active_profile\":\"{}\",\"mic_device\":{mic_device}}}",
             self.connected,
             escape_json(&self.active_profile)
         )

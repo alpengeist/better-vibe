@@ -1,3 +1,4 @@
+mod audio;
 mod bt_spp;
 mod config;
 mod input;
@@ -19,11 +20,17 @@ use clap::{Parser, Subcommand};
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
+use crate::audio::{
+    ensure_windows_audio_config, ensure_windows_audio_config_with_retry, inspect_audio_state,
+    AudioDefaults, AudioEndpointInfo, AudioRole,
+};
 use crate::bt_spp::{
     discover_vibekey, format_mac, is_device_connected, parse_mac, reset_acl_and_wait_reconnect,
     SppClient,
 };
-use crate::config::{default_config_toml, load_config, load_config_readonly, CompiledConfig};
+use crate::config::{
+    default_config_toml, load_config, load_config_readonly, AudioConfig, CompiledConfig,
+};
 use crate::input::InputEngine;
 use crate::led_server::{send_http_post, spawn_led_server, DaemonCommand, DaemonStatus};
 use crate::protocol::{format_hex, parse_frame, IncomingEvent};
@@ -51,6 +58,9 @@ enum Commands {
         /// Do not overwrite onboard BT HID shortcuts with no-op keys while running.
         #[arg(long)]
         no_suppress: bool,
+        /// Do not automatically configure Windows audio input/output defaults.
+        #[arg(long)]
+        no_audio: bool,
         /// Enable verbose debug logging (when RUST_LOG is not explicitly set).
         #[arg(short, long)]
         debug: bool,
@@ -107,6 +117,14 @@ enum Commands {
         #[arg(long)]
         harness: Option<String>,
     },
+    /// Inspect or fix Windows audio defaults for the Vibe Key microphone.
+    Audio {
+        #[arg(short, long, default_value = "vibekey.toml")]
+        config: PathBuf,
+        /// Apply the [audio] configuration from vibekey.toml now.
+        #[arg(long)]
+        fix: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -149,8 +167,9 @@ fn main() -> Result<()> {
             config,
             mac,
             no_suppress,
+            no_audio,
             debug: _,
-        } => cmd_run(&config, mac.as_deref(), no_suppress),
+        } => cmd_run(&config, mac.as_deref(), no_suppress, no_audio),
         Commands::Probe { mac, seconds } => cmd_probe(mac.as_deref(), seconds),
         Commands::Led { action, port, mac } => cmd_led(action, port, mac.as_deref()),
         Commands::SleepConfig {
@@ -163,6 +182,7 @@ fn main() -> Result<()> {
         Commands::Windows => cmd_windows(),
         Commands::InitConfig { path, force } => cmd_init_config(&path, force),
         Commands::Inspect { config, harness } => cmd_inspect(&config, harness.as_deref()),
+        Commands::Audio { config, fix } => cmd_audio(&config, fix),
     }
 }
 
@@ -294,7 +314,35 @@ fn cmd_probe(explicit_mac: Option<&str>, seconds: u64) -> Result<()> {
     Ok(())
 }
 
-fn cmd_run(config_path: &PathBuf, explicit_mac: Option<&str>, no_suppress: bool) -> Result<()> {
+fn apply_audio_startup(
+    cfg: &AudioConfig,
+    status: &Arc<Mutex<DaemonStatus>>,
+    running: &Arc<AtomicBool>,
+    retry_ms: u64,
+) {
+    match ensure_windows_audio_config_with_retry(cfg, running, retry_ms) {
+        Ok(report) => {
+            for change in &report.changes {
+                info!(change = %change, "audio config updated");
+            }
+            for warning in &report.warnings {
+                warn!(warning = %warning, "audio config warning");
+            }
+            let mut s = status.lock().unwrap();
+            s.mic_device = report.matched_mic.map(|m| m.name);
+        }
+        Err(e) => {
+            warn!(error = %e, "failed to configure Windows audio");
+        }
+    }
+}
+
+fn cmd_run(
+    config_path: &PathBuf,
+    explicit_mac: Option<&str>,
+    no_suppress: bool,
+    no_audio: bool,
+) -> Result<()> {
     let cfg = load_config(config_path)?;
     let suppress_hid = cfg.device.suppress_bt_hid && !no_suppress;
 
@@ -314,8 +362,13 @@ fn cmd_run(config_path: &PathBuf, explicit_mac: Option<&str>, no_suppress: bool)
         port = cfg.server.control_port,
         config = %config_path.display(),
         suppress_hid,
+        auto_audio = !no_audio,
         "vibekey daemon started"
     );
+
+    if !no_audio {
+        apply_audio_startup(&cfg.audio, &status, &running, 0);
+    }
 
     let mut input = InputEngine::new();
     let mut gesture = GestureState::new();
@@ -414,6 +467,9 @@ fn cmd_run(config_path: &PathBuf, explicit_mac: Option<&str>, no_suppress: bool)
             if let Err(e) = client.apply_hid_suppression() {
                 warn!(error = %e, "failed to apply BT HID suppression");
             }
+        }
+        if !no_audio {
+            apply_audio_startup(&cfg.audio, &status, &running, 3000);
         }
 
         let disconnect_reason = run_session(
@@ -795,6 +851,76 @@ fn cmd_inspect(config_path: &PathBuf, harness_filter: Option<&str>) -> Result<()
         }
         println!();
     }
+
+    Ok(())
+}
+
+fn format_endpoint_status(ep: &AudioEndpointInfo) -> String {
+    let vol = ep
+        .volume_percent
+        .map(|v| format!("{v}%"))
+        .unwrap_or_else(|| "?".into());
+    let mute = match ep.muted {
+        Some(true) => "muted",
+        Some(false) => "unmuted",
+        None => "?",
+    };
+    format!("{} ({vol}, {mute})", ep.name)
+}
+
+fn print_defaults(label: &str, defaults: &AudioDefaults) {
+    println!("{label} defaults:");
+    for role in AudioRole::ALL {
+        let value = match defaults.for_role(role) {
+            Some(ep) => format_endpoint_status(ep),
+            None => "(none)".to_string(),
+        };
+        println!("  {:<15} {value}", format!("{}:", role.label()));
+    }
+}
+
+fn cmd_audio(config_path: &PathBuf, fix: bool) -> Result<()> {
+    if fix {
+        let cfg = load_config_readonly(config_path)?;
+        let report = ensure_windows_audio_config(&cfg.audio)?;
+        if report.changes.is_empty() {
+            println!("Windows audio configuration already matches {}.", config_path.display());
+        } else {
+            println!("Applied Windows audio changes:");
+            for change in &report.changes {
+                println!("  - {change}");
+            }
+        }
+        for warning in &report.warnings {
+            println!("  [WARN] {warning}");
+        }
+        println!();
+    }
+
+    let snap = inspect_audio_state()?;
+    print_defaults("Capture", &snap.capture_defaults);
+    println!();
+    print_defaults("Render", &snap.render_defaults);
+    println!();
+    println!("Active Capture devices:");
+    for ep in &snap.active_capture {
+        println!("  - {}  [{}]", format_endpoint_status(ep), ep.id);
+    }
+    println!();
+    println!("Active Render devices:");
+    for ep in &snap.active_render {
+        println!("  - {}  [{}]", format_endpoint_status(ep), ep.id);
+    }
+    println!();
+    println!("Microphone privacy consent:");
+    println!(
+        "  Global:         {}",
+        snap.privacy.global.as_deref().unwrap_or("(unset)")
+    );
+    println!(
+        "  Desktop apps:   {}",
+        snap.privacy.desktop_apps.as_deref().unwrap_or("(unset)")
+    );
 
     Ok(())
 }

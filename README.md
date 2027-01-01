@@ -10,6 +10,7 @@ Native Windows Bluetooth Classic SPP (`RFCOMM`) daemon and CLI for the **Ulanzi 
 - **Zero-Latency Base Layer + Chord & Shift Layers** — keys without knob chords fire immediately on press. Keys with knob chords bound (e.g. `k3_knob_cw` / `k3_knob_ccw`) tap on release, or hold a sticky modifier clutch across knob turns (such as `K3` + knob for live Windows `Alt+Tab` app switching). `KnobPress` also acts as a Shift modifier.
 - **Layout-Independent Text Macros** — uses `KEYEVENTF_UNICODE` so `/plan` and `/compact` type identically on QWERTZ and QWERTY keyboards.
 - **BT HID Suppression & Offline Fallback** — optionally writes harmless `F19`–`F24` onboard bindings while running so BT HID does not duplicate keystrokes, and restores `F13`/`Enter`/`Esc`/`Shift+Tab`/wheel on clean exit.
+- **Automatic Windows Audio Configuration** — on startup and Bluetooth reconnect, ensures the Vibe Key microphone is set as Windows default input across `Console`, `Multimedia`, and `Communications` (unmuting if needed) and keeps the speakerless Vibe Key Hands-Free playback endpoint off Windows Render roles.
 - **Yellow Indicator LED Hook Server** — exposes `http://127.0.0.1:17420` so AI coding harnesses can reflect running / waiting / idle states on the Vibe Key LED.
 
 ## Requirements
@@ -41,6 +42,10 @@ Binary output: `target\release\vibekey.exe`
 
 # Inspect foreground window process names and titles when authoring profiles
 .\target\release\vibekey.exe windows
+
+# Inspect or fix Windows microphone/speaker defaults for the Vibe Key
+.\target\release\vibekey.exe audio
+.\target\release\vibekey.exe audio --fix
 
 # Control the yellow indicator LED (uses running daemon or direct SPP)
 .\target\release\vibekey.exe led off
@@ -80,9 +85,10 @@ Invoke-RestMethod -Method Post "http://127.0.0.1:17420/led/off"
 
 `vibekey.toml` separates **what a harness does** from **which Vibe Key button triggers it**:
 
-1. **`[functions]`** — shared/global function-to-action mappings (e.g. `scroll_down`, `dictation_hold`, `copy`, `paste`).
-2. **`[harnesses.<id>]`** — per-harness process matchers and **`[harnesses.<id>.functions]`** registry (using `<domain>_<action>` `snake_case` names such as `agent_send`, `voice_toggle`, `picker_model`). Ships with `antigravity_desktop` mapped to the official Antigravity Desktop Windows shortcuts.
-3. **`[[profiles]]`** — matches foreground windows (inheriting `processes` / `title_contains` from `harness` when omitted) and binds Vibe Key slots (`k1`, `k2`, `k3`, `knob_press`, `knob_cw`, `knob_ccw`, `shift_k1`, `shift_k2`, `shift_k3`, `shift_knob_cw`, `shift_knob_ccw`, plus key+knob chords `k1_knob_cw`, `k1_knob_ccw`, `k2_knob_cw`, `k2_knob_ccw`, `k3_knob_cw`, `k3_knob_ccw`).
+1. **`[audio]`** — controls automatic Windows audio checks (`ensure_mic_default`, `mic_match`, `unmute_mic`, optional `min_mic_volume_percent`, and `avoid_vibekey_output`; bypass temporarily with `vibekey run --no-audio`).
+2. **`[functions]`** — shared/global function-to-action mappings (e.g. `scroll_down`, `dictation_hold`, `copy`, `paste`).
+3. **`[harnesses.<id>]`** — per-harness process matchers and **`[harnesses.<id>.functions]`** registry (using `<domain>_<action>` `snake_case` names such as `agent_send`, `voice_toggle`, `picker_model`). Ships with `antigravity_desktop` mapped to the official Antigravity Desktop Windows shortcuts.
+4. **`[[profiles]]`** — matches foreground windows (inheriting `processes` / `title_contains` from `harness` when omitted) and binds Vibe Key slots (`k1`, `k2`, `k3`, `knob_press`, `knob_cw`, `knob_ccw`, `shift_k1`, `shift_k2`, `shift_k3`, `shift_knob_cw`, `shift_knob_ccw`, plus key+knob chords `k1_knob_cw`, `k1_knob_ccw`, `k2_knob_cw`, `k2_knob_ccw`, `k3_knob_cw`, `k3_knob_ccw`).
 
 ### Unified Action Shorthand (Function Names + Key Names)
 
